@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getTrackerData, todayInNepal } from "@/lib/data";
 import { formatRs, toPaisa, type Paisa } from "@/lib/money";
 import { Pl } from "@/components/pl";
+import { loadPrices } from "@/lib/prices";
 import { TrackThis } from "./track-this";
 
 interface SnapshotRow {
@@ -53,18 +54,12 @@ export async function SnapshotView() {
     a.symbol.localeCompare(b.symbol)
   );
 
-  const [pricesResult, tracker] = await Promise.all([
-    supabase.from("market_prices").select("symbol, ltp").in(
-      "symbol",
-      holdings.map((h) => h.symbol)
-    ),
+  const [priceMap, tracker] = await Promise.all([
+    loadPrices(supabase, holdings.map((h) => h.symbol)),
     getTrackerData(),
   ]);
-  if (pricesResult.error) return <p className="error">Couldn't load prices: {pricesResult.error.message}</p>;
 
-  const ltpBySymbol = new Map(
-    (pricesResult.data ?? []).map((p) => [p.symbol as string, toPaisa(p.ltp as number)])
-  );
+  const ltpBySymbol = new Map([...priceMap].map(([symbol, p]) => [symbol, toPaisa(p.ltp)]));
   const trackedHeld = new Map(tracker.holdings.map((h) => [h.symbol, h.summary.held]));
   const today = todayInNepal();
 

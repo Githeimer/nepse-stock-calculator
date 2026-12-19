@@ -167,16 +167,16 @@ export async function updatePrice(_prev: PriceState, formData: FormData): Promis
   } = await supabase.auth.getUser();
   if (!user) return { error: "Your session expired. Sign in again.", savedAt: 0 };
 
-  const now = new Date().toISOString();
-  const { error } = await supabase
-    .from("market_prices")
+   const { error } = await supabase
+    .from("manual_prices")
     .upsert(
-      { symbol, ltp, price_time: now, source: "manual", updated_at: now },
-      { onConflict: "symbol" }
+      { user_id: user.id, symbol, ltp, set_at: new Date().toISOString() },
+      { onConflict: "user_id,symbol" }
     );
   if (error) return { error: `Couldn't save the price: ${error.message}`, savedAt: 0 };
 
   revalidatePath("/tracker", "layout");
+  revalidatePath("/snapshot");
   return { error: null, savedAt: Date.now() };
 }
 const TX_COLUMNS =
@@ -317,4 +317,15 @@ export async function deleteTransaction(_prev: DeleteState, formData: FormData):
 
   revalidatePath("/tracker", "layout");
   return { error: null };
+}
+
+export async function clearManualPrice(formData: FormData) {
+  const symbol = String(formData.get("symbol") ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,20}$/.test(symbol)) return;
+
+  const supabase = await createClient();
+  await supabase.from("manual_prices").delete().eq("symbol", symbol);
+
+  revalidatePath("/tracker", "layout");
+  revalidatePath("/snapshot");
 }

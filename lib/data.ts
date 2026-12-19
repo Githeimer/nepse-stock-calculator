@@ -4,6 +4,7 @@ import { toPaisa, type Paisa } from "./money";
 import { EMPTY_SUMMARY, HoldingsError, replay, sortForReplay, type StockSummary } from "./portfolio";
 import type { FeeSettings, PriceRow, StockRow, TxRow } from "./types";
 export { daysBetween, todayInNepal } from "./date";
+import { loadPrices } from "./prices";
 
 
 export interface Holding {
@@ -44,17 +45,7 @@ export const getTrackerData = cache(async () => {
   const stocks = (stocksResult.data ?? []) as StockRow[];
   const symbols = stocks.map((s) => s.symbol);
 
-  let prices: PriceRow[] = [];
-  if (symbols.length > 0) {
-    const pricesResult = await supabase
-      .from("market_prices")
-      .select("symbol, ltp, previous_close, price_time, source")
-      .in("symbol", symbols);
-    if (pricesResult.error) throw new Error(pricesResult.error.message);
-    prices = (pricesResult.data ?? []) as PriceRow[];
-  }
-
-  const priceBySymbol = new Map(prices.map((p) => [p.symbol, p]));
+    const priceBySymbol = await loadPrices(supabase, symbols);
 
     const holdings: Holding[] = stocks.map((stock) => {
     let summary = EMPTY_SUMMARY;

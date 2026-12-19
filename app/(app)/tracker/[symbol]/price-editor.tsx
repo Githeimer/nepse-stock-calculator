@@ -1,12 +1,18 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { updatePrice, type PriceState } from "../action";
+import { clearManualPrice, updatePrice, type PriceState } from "../action";
 import { toAmountString } from "@/lib/money";
 
 const initialState: PriceState = { error: null, savedAt: 0 };
 
-export function PriceEditor({ symbol, ltp }: { symbol: string; ltp: bigint | null }) {
+interface Props {
+  symbol: string;
+  ltp: bigint | null;
+  manual: boolean;
+}
+
+export function PriceEditor({ symbol, ltp, manual }: Props) {
   const [editing, setEditing] = useState(false);
   const [state, formAction, pending] = useActionState(updatePrice, initialState);
   const handled = useRef(0);
@@ -20,9 +26,19 @@ export function PriceEditor({ symbol, ltp }: { symbol: string; ltp: bigint | nul
 
   if (!editing) {
     return (
-      <button className="link small" type="button" onClick={() => setEditing(true)}>
-        {ltp === null ? "Add price" : "Edit price"}
-      </button>
+      <div className="price-links">
+        <button className="link small" type="button" onClick={() => setEditing(true)}>
+          {ltp === null ? "Add price" : "Edit price"}
+        </button>
+        {manual && (
+          <form action={clearManualPrice}>
+            <input type="hidden" name="symbol" value={symbol} />
+            <button className="link small" type="submit">
+              Use market price
+            </button>
+          </form>
+        )}
+      </div>
     );
   }
 

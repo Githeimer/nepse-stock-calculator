@@ -59,12 +59,19 @@ export async function StockDetail({ params }: { params: Promise<{ symbol: string
             <>
               <span className="muted">LTP</span>
               <strong>{formatRs(h.ltp)}</strong>
-              <span className="muted small">as of {formatPriceTime(h.price.price_time)}</span>
+                          <span className="muted small">
+                {h.price.source === "manual" ? "your price, " : ""}as of {formatPriceTime(h.price.price_time)}
+              </span>
             </>
           ) : (
             <span className="muted">No price yet</span>
           )}
-          <PriceEditor key={h.price?.price_time ?? "none"} symbol={h.symbol} ltp={h.ltp} />
+                    <PriceEditor
+            key={h.price?.price_time ?? "none"}
+            symbol={h.symbol}
+            ltp={h.ltp}
+            manual={h.price?.source === "manual"}
+          />
         </div>
       </header>
 

@@ -326,6 +326,9 @@ h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.6rem; }
 .snap-table { min-width: 760px; }
 .snap-action { text-align: right; white-space: nowrap; }
 
+.price-links { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 0.25rem; }
+.price-links form { display: inline; }
+
 @media (max-width: 860px) {
   .snap-panel { padding: 1rem; }
 }
