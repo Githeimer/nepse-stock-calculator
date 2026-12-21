@@ -9,9 +9,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <Link href="/tracker" className="brand">
             NEPSE tracker
           </Link>
-          <Link href="/tracker">Tracker</Link>
+                    <Link href="/tracker">Tracker</Link>
+          <Link href="/plans">Plans</Link>
+          <Link href="/snapshot">Snapshot</Link>
           <Link href="/snapshot">Snapshot</Link>
           <Link href="/settings">Settings</Link>
+          
         </nav>
         <form action={signOut}>
           <button className="btn" type="submit">

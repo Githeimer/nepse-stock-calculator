@@ -6,6 +6,7 @@ import { PriceEditor } from "./price-editor";
 import { SellPreview } from "./sell-preview";
 import { toPaisa } from "@/lib/money";
 import { DeleteTransaction, EditTransaction } from "./transaction-action";
+import { StockPlans } from "./stock-plans";
 
 const TYPE_LABELS = { BUY: "Buy", IPO: "IPO", RIGHT: "Right", BONUS: "Bonus", SELL: "Sell" } as const;
 
@@ -244,6 +245,8 @@ export async function StockDetail({ params }: { params: Promise<{ symbol: string
           </table>
         </div>
       </details>
+                          <StockPlans symbol={h.symbol} ltp={h.ltp !== null ? Number(h.ltp) / 100 : null} />
+
     </>
   );
 }

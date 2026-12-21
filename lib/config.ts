@@ -1,0 +1,1 @@
+export const TELEGRAM_BOT = "himesh_nepse_bot";
