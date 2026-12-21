@@ -188,8 +188,8 @@ def send_email(to: str, subject: str, body: str) -> bool:
     if not FROM_EMAIL or not to:
         return False
     try:
-        _ses = _ses or boto3.client("ses", region_name=os.environ.get("AWS_REGION", "ap-south-1"))  
-              _ses.send_email(
+        _ses = _ses or boto3.client("ses", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+        _ses.send_email(
             Source=f"NEPSE Alerts <{FROM_EMAIL}>",
             Destination={"ToAddresses": [to]},
             Message={"Subject": {"Data": subject}, "Body": {"Text": {"Data": body}}},
@@ -198,7 +198,6 @@ def send_email(to: str, subject: str, body: str) -> bool:
     except Exception as error:
         log(f"Email send failed: {error!r}")
         return False
-
 
 # ---------------------------------------------------------------- Prices
 
