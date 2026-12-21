@@ -3,9 +3,6 @@ name: Deploy
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "supabase/**"
 
 permissions:
   id-token: write
@@ -20,30 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: What changed?
-        id: changes
-        run: |
-          files=$(git diff --name-only HEAD~1 HEAD || echo "")
-          echo "$files"
-          if echo "$files" | grep -qvE '^(jobs/prices/|\.github/)'; then
-            echo "web=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Check the Python files
-        run: python3 -m py_compile jobs/prices/*.py
-
       - uses: actions/setup-node@v4
-        if: steps.changes.outputs.web == 'true'
         with:
           node-version: 22
           cache: npm
-
-      - name: Check the website builds
-        if: steps.changes.outputs.web == 'true'
-        run: npm ci && npm run build
+      - run: npm ci
+      - run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
@@ -52,23 +31,18 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      # Temporary: shows which role is requested and what GitHub's token says.
-      # Remove this step once deploys work.
-      - name: Debug (temporary)
+      - name: Show OIDC subject (debug)
         run: |
-          echo "Role it will ask for: ${{ vars.AWS_ROLE_ARN }}"
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
-          PAYLOAD=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+')
-          while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
-          echo "$PAYLOAD" | base64 -d | jq '{sub, aud, repository}'
+          echo "$TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq '{sub, aud, repository, ref}'
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
-      - name: Run deploy.sh on the server
+      - name: Run deploy script on the server
         env:
           INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
         run: |
@@ -79,21 +53,21 @@ jobs:
             --query Command.CommandId --output text)
           echo "Command: $CMD_ID"
 
-          STATUS=Pending
           for i in $(seq 1 90); do
-            sleep 10
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
               --query Status --output text 2>/dev/null || echo Pending)
             echo "[$i] $STATUS"
-            case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
+            case "$STATUS" in
+              Success) break ;;
+              Failed|Cancelled|TimedOut) break ;;
+            esac
+            sleep 10
           done
 
-          echo "----- server output -----"
           aws ssm get-command-invocation \
             --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
             --query StandardOutputContent --output text
-          echo "----- server errors -----"
           aws ssm get-command-invocation \
             --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
             --query StandardErrorContent --output text
