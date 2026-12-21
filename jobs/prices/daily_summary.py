@@ -147,7 +147,7 @@ def main() -> int:
         for p in plans:
             by_user.setdefault((p["user_id"], p["email"]), []).append(p)
 
-        ses = boto3.client("ses")
+                ses = boto3.client("ses", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
         day = datetime.now(NEPAL).strftime("%a %-d %b")
         sent = 0
         for (user_id, email), user_plans in by_user.items():
