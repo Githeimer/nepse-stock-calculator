@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from html import escape
 from zoneinfo import ZoneInfo
 
 import boto3
@@ -23,6 +24,14 @@ REARM = Decimal("0.01")  # an alert re-arms once the price moves 1% back out
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 FROM_EMAIL = os.environ.get("ALERT_FROM_EMAIL", "")
+AWS_REGION = os.environ.get("AWS_REGION", "ap-south-1")
+
+# Colors for each kind of message: good news, bad news, a heads-up.
+TONES = {
+    "good": {"color": "#1e7a4c", "icon": "\U0001F7E2"},  # green circle
+    "bad": {"color": "#b3261e", "icon": "\U0001F534"},   # red circle
+    "info": {"color": "#3b3f8f", "icon": "\U0001F535"},  # blue circle
+}
 
 SYMBOLS_SQL = """
     select symbol from public.stocks
@@ -59,7 +68,7 @@ HISTORY_SQL = """
 """
 
 PLANS_SQL = """
-    select p.id, p.user_id, p.symbol, p.direction, p.low, p.high, p.stop, p.near_pct,
+    select p.id, p.user_id, p.symbol, p.direction, p.low, p.high, p.stop, p.near_pct, p.note,
            p.zone_fired, p.near_fired, p.stop_fired,
            u.email,
            coalesce(n.email_on, true) as email_on,
@@ -108,8 +117,59 @@ def money(value: Decimal) -> str:
     return f"{value:,.2f}"
 
 
+def signed_pct(value: Decimal | None) -> str:
+    if value is None:
+        return "—"
+    return f"{'+' if value >= 0 else '−'}{abs(value):.2f}%"
+
+
 def connect(url: str) -> psycopg.Connection:
     return psycopg.connect(url, connect_timeout=15, prepare_threshold=None, row_factory=dict_row)
+
+
+# ---------------------------------------------------------------- Messages
+
+@dataclass
+class Message:
+    """One alert, written once and rendered for Telegram, plain-text email and HTML email."""
+    kind: str        # near, zone or stop
+    tone: str        # good, bad or info
+    title: str       # "UPPER reached your sell target"
+    rows: list       # [("Price", "312.40"), ...]
+    footer: str = ""
+
+    def telegram(self) -> str:
+        lines = [f"{TONES[self.tone]['icon']} <b>{escape(self.title)}</b>", ""]
+        lines += [f"{escape(label)}: <b>{escape(value)}</b>" for label, value in self.rows]
+        if self.footer:
+            lines += ["", f"<i>{escape(self.footer)}</i>"]
+        return "\n".join(lines)
+
+    def text(self) -> str:
+        width = max(len(label) for label, _ in self.rows)
+        lines = [self.title, ""] + [f"{label.ljust(width)}  {value}" for label, value in self.rows]
+        if self.footer:
+            lines += ["", self.footer]
+        return "\n".join(lines)
+
+    def html(self) -> str:
+        color = TONES[self.tone]["color"]
+        rows = "".join(
+            f'<tr><td style="padding:8px 24px 8px 0;color:#62627a;font-size:15px">{escape(label)}</td>'
+            f'<td style="padding:8px 0;font-size:17px;font-weight:600;color:#22223a">{escape(value)}</td></tr>'
+            for label, value in self.rows
+        )
+        footer = (
+            f'<p style="margin:20px 0 0;font-size:14px;color:#62627a">{escape(self.footer)}</p>' if self.footer else ""
+        )
+        return (
+            '<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px">'
+            f'<div style="border-left:5px solid {color};padding:4px 0 4px 16px;margin-bottom:16px">'
+            f'<div style="font-size:21px;font-weight:700;color:#22223a;line-height:1.3">{escape(self.title)}</div></div>'
+            f'<table style="border-collapse:collapse">{rows}</table>{footer}'
+            '<p style="margin:28px 0 0;font-size:12px;color:#9a9ab0">NEPSE tracker alerts. '
+            "Change or turn off alerts in the tracker, under Plans and Settings.</p></div>"
+        )
 
 
 # ---------------------------------------------------------------- Telegram
@@ -121,9 +181,12 @@ def telegram(method: str, **params) -> dict:
         return json.load(response)
 
 
-def send_telegram(chat_id: int, text: str) -> bool:
+def send_telegram(chat_id: int, text: str, html: bool = False) -> bool:
     try:
-        return bool(telegram("sendMessage", chat_id=chat_id, text=text).get("ok"))
+        params = {"chat_id": chat_id, "text": text}
+        if html:
+            params["parse_mode"] = "HTML"
+        return bool(telegram("sendMessage", **params).get("ok"))
     except Exception as error:
         log(f"Telegram send failed: {error!r}")
         return False
@@ -183,21 +246,25 @@ def link_telegram_chats(url: str) -> None:
 _ses = None
 
 
-def send_email(to: str, subject: str, body: str) -> bool:
+def send_email(to: str, subject: str, text: str, html: str | None = None) -> bool:
     global _ses
     if not FROM_EMAIL or not to:
         return False
     try:
-        _ses = _ses or boto3.client("ses", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+        _ses = _ses or boto3.client("ses", region_name=AWS_REGION)
+        body = {"Text": {"Data": text}}
+        if html:
+            body["Html"] = {"Data": html}
         _ses.send_email(
             Source=f"NEPSE Alerts <{FROM_EMAIL}>",
             Destination={"ToAddresses": [to]},
-            Message={"Subject": {"Data": subject}, "Body": {"Text": {"Data": body}}},
+            Message={"Subject": {"Data": subject}, "Body": body},
         )
         return True
     except Exception as error:
         log(f"Email send failed: {error!r}")
         return False
+
 
 # ---------------------------------------------------------------- Prices
 
@@ -233,11 +300,10 @@ class Quote:
     seen_high: Decimal  # highest price traded since the previous run
 
     @property
-    def day_change(self) -> str:
+    def today(self) -> str:
         if not self.previous_close:
-            return ""
-        pct = (self.ltp - self.previous_close) / self.previous_close * 100
-        return f"{'+' if pct >= 0 else ''}{pct:.2f}% today"
+            return "—"
+        return signed_pct((self.ltp - self.previous_close) / self.previous_close * 100)
 
 
 def build_quote(symbol, ltp, prev_close, high, low, trade_day, previous) -> Quote:
@@ -257,22 +323,25 @@ def build_quote(symbol, ltp, prev_close, high, low, trade_day, previous) -> Quot
 
 # ---------------------------------------------------------------- Alerts
 
-def check_plan(plan: dict, q: Quote) -> tuple[list[tuple[str, str, str]], dict]:
-    """Returns (events, new state). An event is (kind, subject, text)."""
+def check_plan(plan: dict, q: Quote) -> tuple[list[Message], dict]:
+    """Returns the messages to send and the plan's new alert state."""
     low, high, stop = plan["low"], plan["high"], plan["stop"]
     near = plan["near_pct"] / 100
     sell = plan["direction"] == "sell"
     zone_fired, near_fired, stop_fired = plan["zone_fired"], plan["near_fired"], plan["stop_fired"]
-    events = []
-    rng = f"{money(low)}–{money(high)}"
+    messages = []
     sym = q.symbol
+    rng = money(low) if low == high else f"{money(low)} – {money(high)}"
+    note = plan["note"] or ""
 
     # Stop-loss: any trade at or below it since the last run.
     if stop:
         if not stop_fired and q.seen_low <= stop:
-            events.append(("stop", f"{sym} fell to your stop-loss",
-                           f"{sym} fell to {money(q.seen_low)}, at or below your stop-loss of {money(stop)}.\n"
-                           f"Now {money(q.ltp)}. {q.day_change}"))
+            rows = [("Price now", money(q.ltp))]
+            if q.seen_low < q.ltp:
+                rows.append(("Fell to", money(q.seen_low)))
+            rows += [("Your stop-loss", money(stop)), ("Today", q.today)]
+            messages.append(Message("stop", "bad", f"{sym} fell to your stop-loss", rows, note))
             stop_fired = True
         elif stop_fired and q.ltp > stop * (1 + REARM):
             stop_fired = False
@@ -280,12 +349,12 @@ def check_plan(plan: dict, q: Quote) -> tuple[list[tuple[str, str, str]], dict]:
     # The range itself: any trade inside it since the last run.
     touched = q.seen_low <= high and q.seen_high >= low
     if not zone_fired and touched:
-        if low <= q.ltp <= high:
-            hit = f"is at {money(q.ltp)}"
-        else:
-            hit = f"touched {money(q.seen_high if sell else q.seen_low)}, now {money(q.ltp)}"
-        what = "reached your sell target" if sell else "dropped into your buy zone"
-        events.append(("zone", f"{sym} {what}", f"{sym} {what}: it {hit} (range {rng}).\n{q.day_change}"))
+        title = f"{sym} reached your sell target" if sell else f"{sym} dropped into your buy zone"
+        rows = [("Price now", money(q.ltp))]
+        if not low <= q.ltp <= high:
+            rows.append(("Touched", money(q.seen_high if sell else q.seen_low)))
+        rows += [("Your target" if sell else "Your buy zone", rng), ("Today", q.today)]
+        messages.append(Message("zone", "good", title, rows, note))
         zone_fired = near_fired = True
     elif zone_fired and (q.ltp < low * (1 - REARM) or q.ltp > high * (1 + REARM)):
         zone_fired = False
@@ -296,40 +365,47 @@ def check_plan(plan: dict, q: Quote) -> tuple[list[tuple[str, str, str]], dict]:
             is_near = q.seen_high >= low * (1 - near)
             far_again = q.ltp < low * (1 - near - REARM)
             gap = (low - q.ltp) / q.ltp * 100
-            where = f"{gap:.1f}% below your sell target of {rng}"
+            title = f"{sym} is {gap:.1f}% from your sell target"
         else:
             is_near = q.seen_low <= high * (1 + near)
             far_again = q.ltp > high * (1 + near + REARM)
             gap = (q.ltp - high) / q.ltp * 100
-            where = f"{gap:.1f}% above your buy zone of {rng}"
+            title = f"{sym} is {gap:.1f}% from your buy zone"
         if not near_fired and is_near:
-            events.append(("near", f"{sym} is near your {'target' if sell else 'buy zone'}",
-                           f"{sym} is at {money(q.ltp)}, {where}.\n{q.day_change}\n\n"
-                           "This is a heads-up; you'll get a Telegram message if it enters the range."))
+            rows = [
+                ("Price now", money(q.ltp)),
+                ("Your target" if sell else "Your buy zone", rng),
+                ("Distance", f"{gap:.1f}%"),
+                ("Today", q.today),
+            ]
+            footer = "A heads-up only. You'll get a Telegram message if it enters the range."
+            if note:
+                footer = f"{note}\n{footer}"
+            messages.append(Message("near", "info", title, rows, footer))
             near_fired = True
         elif near_fired and far_again:
             near_fired = False
 
-    return events, {"zone_fired": zone_fired, "near_fired": near_fired, "stop_fired": stop_fired}
+    return messages, {"zone_fired": zone_fired, "near_fired": near_fired, "stop_fired": stop_fired}
 
 
-def deliver(conn, plan: dict, kind: str, subject: str, text: str, price: Decimal) -> bool:
+def log_alert(conn, plan: dict, kind: str, channel: str, price: Decimal, ok: bool) -> None:
+    conn.execute(
+        "insert into public.alert_log (user_id, plan_id, symbol, kind, channel, price, ok)"
+        " values (%s, %s, %s, %s, %s, %s, %s)",
+        (plan["user_id"], plan["id"], plan["symbol"], kind, channel, price, ok),
+    )
+
+
+def deliver(conn, plan: dict, msg: Message, price: Decimal) -> bool:
     """near goes by email; zone and stop by Telegram, with email as the fallback."""
     sent = False
-    if kind in ("zone", "stop") and plan["telegram_on"] and plan["chat_id"]:
-        sent = send_telegram(plan["chat_id"], text)
-        conn.execute(
-            "insert into public.alert_log (user_id, plan_id, symbol, kind, channel, price, ok)"
-            " values (%s, %s, %s, %s, 'telegram', %s, %s)",
-            (plan["user_id"], plan["id"], plan["symbol"], kind, price, sent),
-        )
+    if msg.kind in ("zone", "stop") and plan["telegram_on"] and plan["chat_id"]:
+        sent = send_telegram(plan["chat_id"], msg.telegram(), html=True)
+        log_alert(conn, plan, msg.kind, "telegram", price, sent)
     if not sent and plan["email_on"]:
-        sent = send_email(plan["email"], subject, text)
-        conn.execute(
-            "insert into public.alert_log (user_id, plan_id, symbol, kind, channel, price, ok)"
-            " values (%s, %s, %s, %s, 'email', %s, %s)",
-            (plan["user_id"], plan["id"], plan["symbol"], kind, price, sent),
-        )
+        sent = send_email(plan["email"], msg.title, msg.text(), msg.html())
+        log_alert(conn, plan, msg.kind, "email", price, sent)
     return sent
 
 
@@ -341,8 +417,8 @@ def run_alerts(url: str, quotes: dict[str, Quote]) -> int:
         plans = conn.execute(PLANS_SQL, (list(quotes),)).fetchall()
         for plan in plans:
             q = quotes[plan["symbol"]]
-            events, state = check_plan(plan, q)
-            delivered = {kind: deliver(conn, plan, kind, subject, text, q.ltp) for kind, subject, text in events}
+            messages, state = check_plan(plan, q)
+            delivered = {msg.kind: deliver(conn, plan, msg, q.ltp) for msg in messages}
             # A fired alert stays armed if nothing could be delivered, so it's tried again next run.
             for kind, ok in delivered.items():
                 if not ok and (plan["email_on"] or (plan["telegram_on"] and plan["chat_id"])):
