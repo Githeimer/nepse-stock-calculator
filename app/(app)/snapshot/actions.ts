@@ -58,3 +58,36 @@ export async function uploadSnapshot(_prev: UploadState, formData: FormData): Pr
   revalidatePath("/tracker", "layout");
   return { error: null, notes: parsed.notes, savedAt: Date.now() };
 }
+
+export type WaccState = { error: string | null; savedAt: number };
+
+export async function setWacc(_prev: WaccState, formData: FormData): Promise<WaccState> {
+  const symbol = String(formData.get("symbol") ?? "").trim().toUpperCase();
+  const wacc = Number(formData.get("wacc"));
+
+  if (!/^[A-Z0-9]{1,20}$/.test(symbol)) return { error: "Unknown stock.", savedAt: 0 };
+  if (!Number.isFinite(wacc) || wacc <= 0) return { error: "Enter a WACC above zero.", savedAt: 0 };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Your session expired. Sign in again.", savedAt: 0 };
+
+  const { error } = await supabase.from("wacc_overrides").upsert(
+    { user_id: user.id, symbol, wacc: Math.round(wacc * 10000) / 10000, updated_at: new Date().toISOString() },
+    { onConflict: "user_id,symbol" }
+  );
+  if (error) return { error: `Couldn't save: ${error.message}`, savedAt: 0 };
+
+  revalidatePath("/snapshot");
+  return { error: null, savedAt: Date.now() };
+}
+
+export async function resetWacc(formData: FormData) {
+  const symbol = String(formData.get("symbol") ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,20}$/.test(symbol)) return;
+  const supabase = await createClient();
+  await supabase.from("wacc_overrides").delete().eq("symbol", symbol);
+  revalidatePath("/snapshot");
+}

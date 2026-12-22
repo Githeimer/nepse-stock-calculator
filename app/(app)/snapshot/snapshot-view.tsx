@@ -2,10 +2,11 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getTrackerData, todayInNepal } from "@/lib/data";
+import { loadPrices } from "@/lib/prices";
 import { formatRs, toPaisa, type Paisa } from "@/lib/money";
 import { Pl } from "@/components/pl";
-import { loadPrices } from "@/lib/prices";
 import { TrackThis } from "./track-this";
+import { WaccCell } from "./wacc-cell";
 
 interface SnapshotRow {
   symbol: string;
@@ -50,16 +51,24 @@ export async function SnapshotView() {
     return <p className="muted">No snapshot yet. Upload your Meroshare files to see your whole portfolio.</p>;
   }
 
-  const holdings = ([...(snapshot.snapshot_holdings ?? [])] as SnapshotRow[]).sort((a, b) =>
-    a.symbol.localeCompare(b.symbol)
-  );
+  const holdings = ([...(snapshot.snapshot_holdings ?? [])] as SnapshotRow[])
+    .map((h) => ({
+      ...h,
+      quantity: Number(h.quantity),
+      wacc: h.wacc === null ? null : Number(h.wacc),
+      wacc_quantity: h.wacc_quantity === null ? null : Number(h.wacc_quantity),
+    }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
 
-  const [priceMap, tracker] = await Promise.all([
-    loadPrices(supabase, holdings.map((h) => h.symbol)),
+  const symbols = holdings.map((h) => h.symbol);
+  const [priceMap, tracker, overridesResult] = await Promise.all([
+    loadPrices(supabase, symbols),
     getTrackerData(),
+    supabase.from("wacc_overrides").select("symbol, wacc").in("symbol", symbols),
   ]);
 
   const ltpBySymbol = new Map([...priceMap].map(([symbol, p]) => [symbol, toPaisa(p.ltp)]));
+  const overrides = new Map((overridesResult.data ?? []).map((o) => [o.symbol as string, Number(o.wacc)]));
   const trackedHeld = new Map(tracker.holdings.map((h) => [h.symbol, h.summary.held]));
   const today = todayInNepal();
 
@@ -71,9 +80,11 @@ export async function SnapshotView() {
   let withoutWacc = 0;
 
   const rows = holdings.map((h) => {
+    const edited = overrides.has(h.symbol);
+    const wacc = edited ? overrides.get(h.symbol)! : h.wacc;
     const ltp = ltpBySymbol.get(h.symbol) ?? null;
     const rowValue = ltp !== null ? BigInt(Math.round(Number(ltp) * h.quantity)) : null;
-    const rowCost = h.wacc !== null ? rupees(h.wacc * h.quantity) : null;
+    const rowCost = wacc !== null ? rupees(wacc * h.quantity) : null;
     const unrealized = rowCost !== null && rowValue !== null ? rowValue - rowCost : null;
 
     if (rowCost !== null) cost += rowCost;
@@ -85,7 +96,7 @@ export async function SnapshotView() {
       comparableCost += rowCost;
     }
 
-    return { ...h, ltp, rowValue, rowCost, unrealized };
+    return { ...h, wacc, meroshareWacc: h.wacc, edited, ltp, rowValue, rowCost, unrealized };
   });
 
   return (
@@ -118,7 +129,7 @@ export async function SnapshotView() {
       {withoutWacc > 0 && (
         <p className="muted small">
           {withoutWacc} {withoutWacc === 1 ? "stock has" : "stocks have"} no WACC, so cost and profit
-          leave {withoutWacc === 1 ? "it" : "them"} out.
+          leave {withoutWacc === 1 ? "it" : "them"} out. Use Add in the WACC column to enter one.
         </p>
       )}
 
@@ -144,8 +155,8 @@ export async function SnapshotView() {
                   <td>{r.symbol}</td>
                   <td className="num">{formatQty(r.quantity)}</td>
                   <td className="num">
-                    {r.wacc !== null ? formatRs(rupees(r.wacc)) : "—"}
-                    {r.wacc_quantity !== null && r.wacc_quantity !== r.quantity && (
+                    <WaccCell symbol={r.symbol} wacc={r.wacc} meroshare={r.meroshareWacc} edited={r.edited} />
+                    {!r.edited && r.wacc_quantity !== null && r.wacc_quantity !== r.quantity && (
                       <span className="muted small"> (for {formatQty(r.wacc_quantity)})</span>
                     )}
                   </td>

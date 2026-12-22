@@ -365,3 +365,12 @@ h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.6rem; }
 .telegram-steps p, .telegram .error { margin: 0; }
 .settings-sub { font-size: 1.15rem; margin: 0 0 0.25rem; }
 .settings > h1 { margin-bottom: 1rem; }
+
+/* Editable WACC */
+.wacc-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; }
+.wacc-edited { white-space: nowrap; }
+.wacc-links { display: inline-flex; gap: 0.6rem; }
+.wacc-links form { display: inline; }
+.wacc-form { display: inline-flex; gap: 0.35rem; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.wacc-form input { width: 7.5rem; padding: 0.3rem 0.5rem; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg); color: var(--fg); text-align: right; }
+.wacc-form .error { flex-basis: 100%; text-align: right; }
