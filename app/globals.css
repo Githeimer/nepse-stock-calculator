@@ -374,3 +374,8 @@ h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.6rem; }
 .wacc-form { display: inline-flex; gap: 0.35rem; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 .wacc-form input { width: 7.5rem; padding: 0.3rem 0.5rem; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg); color: var(--fg); text-align: right; }
 .wacc-form .error { flex-basis: 100%; text-align: right; }
+
+
+.email-row { display: flex; gap: 0.5rem; align-items: center; }
+.email-row input { flex: 1; font-size: 1rem; color: var(--fg); padding: 0.5rem 0.6rem; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg); }
+.add-email { align-self: flex-start; }

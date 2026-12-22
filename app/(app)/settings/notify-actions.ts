@@ -7,7 +7,22 @@ import { TELEGRAM_BOT } from "@/lib/config";
 export type NotifyState = { error: string | null; savedAt: number };
 export type LinkState = { link: string | null; error: string | null };
 
+const MAX_EMAILS = 3;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function saveNotify(_prev: NotifyState, formData: FormData): Promise<NotifyState> {
+  const emails = [
+    ...new Set(
+      formData
+        .getAll("alert_email")
+        .map((v) => String(v).trim().toLowerCase())
+        .filter(Boolean)
+    ),
+  ];
+  if (emails.length > MAX_EMAILS) return { error: `Add ${MAX_EMAILS} addresses at most.`, savedAt: 0 };
+  const bad = emails.find((e) => !EMAIL.test(e) || e.length > 254);
+  if (bad) return { error: `"${bad}" isn't a valid email address.`, savedAt: 0 };
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -20,6 +35,7 @@ export async function saveNotify(_prev: NotifyState, formData: FormData): Promis
       email_on: formData.get("email_on") === "on",
       telegram_on: formData.get("telegram_on") === "on",
       summary_on: formData.get("summary_on") === "on",
+      alert_emails: emails,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "user_id" }

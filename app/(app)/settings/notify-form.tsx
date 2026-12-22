@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import {
   connectTelegram,
   disconnectTelegram,
@@ -10,26 +10,65 @@ import {
 } from "./notify-actions";
 
 interface Props {
-  email: string;
-  initial: { email_on: boolean; telegram_on: boolean; summary_on: boolean };
+  loginEmail: string;
+  initial: { email_on: boolean; telegram_on: boolean; summary_on: boolean; alert_emails: string[] };
   linkedAt: string | null;
 }
 
+const MAX_EMAILS = 3;
 const initialNotify: NotifyState = { error: null, savedAt: 0 };
 const initialLink: LinkState = { link: null, error: null };
 
-export function NotifyForm({ email, initial, linkedAt }: Props) {
+export function NotifyForm({ loginEmail, initial, linkedAt }: Props) {
   const [state, formAction, pending] = useActionState(saveNotify, initialNotify);
   const [linkState, linkAction, linking] = useActionState(() => connectTelegram(), initialLink);
+  const [emails, setEmails] = useState<string[]>(initial.alert_emails.length ? initial.alert_emails : [""]);
+
+  function update(i: number, value: string) {
+    setEmails(emails.map((e, j) => (j === i ? value : e)));
+  }
 
   return (
     <section className="notify">
       <h2>Notifications</h2>
 
       <form action={formAction} className="notify-form">
+        <div className="field">
+          Send emails to
+          {emails.map((email, i) => (
+            <div key={i} className="email-row">
+              <input
+                name="alert_email"
+                type="email"
+                value={email}
+                placeholder={i === 0 ? loginEmail : "another address"}
+                onChange={(e) => update(i, e.target.value)}
+                aria-label={`Email address ${i + 1}`}
+              />
+              {emails.length > 1 && (
+                <button
+                  className="link small danger"
+                  type="button"
+                  onClick={() => setEmails(emails.filter((_, j) => j !== i))}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {emails.length < MAX_EMAILS && (
+            <button className="link small add-email" type="button" onClick={() => setEmails([...emails, ""])}>
+              Add another address
+            </button>
+          )}
+          <span className="muted small">
+            Leave empty to use your sign-in email ({loginEmail}). Every address gets the same alerts and summary.
+          </span>
+        </div>
+
         <label className="check">
           <input type="checkbox" name="email_on" defaultChecked={initial.email_on} />
-          Email alerts to {email}
+          Email alerts (near a target, or when Telegram isn't connected)
         </label>
         <label className="check">
           <input type="checkbox" name="telegram_on" defaultChecked={initial.telegram_on} />
@@ -39,6 +78,7 @@ export function NotifyForm({ email, initial, linkedAt }: Props) {
           <input type="checkbox" name="summary_on" defaultChecked={initial.summary_on} />
           Daily summary email after the market closes
         </label>
+
         {state.error && <p className="error small">{state.error}</p>}
         {!state.error && state.savedAt > 0 && <p className="gain small">Saved.</p>}
         <div>

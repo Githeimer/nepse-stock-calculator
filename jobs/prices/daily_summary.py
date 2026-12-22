@@ -8,7 +8,7 @@ from html import escape
 
 import boto3
 
-from update_prices import AWS_REGION, FROM_EMAIL, NEPAL, connect, log, money, signed_pct
+from update_prices import AWS_REGION, FROM_EMAIL, NEPAL, connect, log, money, recipients, signed_pct
 
 NUDGE = Decimal("3")  # % from target at which a Summary plan gets a "consider Alert" note
 GROUPS = [
@@ -19,7 +19,8 @@ GROUPS = [
 COLORS = {"good": "#1e7a4c", "bad": "#b3261e", "warn": "#a15c00", "muted": "#62627a"}
 
 PLANS_SQL = """
-    select p.user_id, p.symbol, p.direction, p.low, p.high, p.stop, p.mode, p.note, u.email
+    select p.user_id, p.symbol, p.direction, p.low, p.high, p.stop, p.mode, p.note, u.email,
+           coalesce(n.alert_emails, '{}') as alert_emails
       from public.plans p
       join auth.users u on u.id = p.user_id
       left join public.notify_settings n on n.user_id = p.user_id
@@ -178,19 +179,24 @@ def main() -> int:
         week_ago = {r["symbol"]: r["close"] for r in conn.execute(WEEK_AGO_SQL, (symbols, today)).fetchall()}
 
         by_user: dict = {}
+        to_by_user: dict = {}
         for p in plans:
-            by_user.setdefault((p["user_id"], p["email"]), []).append(p)
+            by_user.setdefault(p["user_id"], []).append(p)
+            to_by_user[p["user_id"]] = recipients(p)
 
         ses = boto3.client("ses", region_name=AWS_REGION)
         day = datetime.now(NEPAL).strftime("%a %-d %b")
         sent = 0
-        for (user_id, email), user_plans in by_user.items():
+        for user_id, user_plans in by_user.items():
+            to = to_by_user[user_id]
+            if not to:
+                continue
             subject, text, html = build(user_plans, prices, week_ago, day)
             ok = True
             try:
                 ses.send_email(
                     Source=f"NEPSE Alerts <{FROM_EMAIL}>",
-                    Destination={"ToAddresses": [email]},
+                    Destination={"ToAddresses": to},
                     Message={
                         "Subject": {"Data": subject},
                         "Body": {"Text": {"Data": text}, "Html": {"Data": html}},

@@ -71,6 +71,7 @@ PLANS_SQL = """
     select p.id, p.user_id, p.symbol, p.direction, p.low, p.high, p.stop, p.near_pct, p.note,
            p.zone_fired, p.near_fired, p.stop_fired,
            u.email,
+           coalesce(n.alert_emails, '{}') as alert_emails,
            coalesce(n.email_on, true) as email_on,
            coalesce(n.telegram_on, true) as telegram_on,
            t.chat_id
@@ -246,7 +247,13 @@ def link_telegram_chats(url: str) -> None:
 _ses = None
 
 
-def send_email(to: str, subject: str, text: str, html: str | None = None) -> bool:
+def recipients(row: dict) -> list[str]:
+    """The addresses a user chose in Settings, or their sign-in email if they chose none."""
+    chosen = [e for e in (row.get("alert_emails") or []) if e]
+    return chosen or ([row["email"]] if row.get("email") else [])
+
+
+def send_email(to: list[str], subject: str, text: str, html: str | None = None) -> bool:
     global _ses
     if not FROM_EMAIL or not to:
         return False
@@ -257,7 +264,7 @@ def send_email(to: str, subject: str, text: str, html: str | None = None) -> boo
             body["Html"] = {"Data": html}
         _ses.send_email(
             Source=f"NEPSE Alerts <{FROM_EMAIL}>",
-            Destination={"ToAddresses": [to]},
+            Destination={"ToAddresses": to},
             Message={"Subject": {"Data": subject}, "Body": body},
         )
         return True
@@ -404,7 +411,7 @@ def deliver(conn, plan: dict, msg: Message, price: Decimal) -> bool:
         sent = send_telegram(plan["chat_id"], msg.telegram(), html=True)
         log_alert(conn, plan, msg.kind, "telegram", price, sent)
     if not sent and plan["email_on"]:
-        sent = send_email(plan["email"], msg.title, msg.text(), msg.html())
+        sent = send_email(recipients(plan), msg.title, msg.text(), msg.html())
         log_alert(conn, plan, msg.kind, "email", price, sent)
     return sent
 
